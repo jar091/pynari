@@ -95,6 +95,14 @@ PYBIND11_MODULE(pynari, m) {
   
   m.attr("UFIXED8_VEC4")  = py::int_((int)ANARI_UFIXED8_VEC4);
   m.attr("UFIXED8_RGBA_SRGB")  = py::int_((int)ANARI_UFIXED8_RGBA_SRGB);
+  m.attr("UFIXED8")       = py::int_((int)ANARI_UFIXED8);
+  m.attr("UFIXED8_VEC2")  = py::int_((int)ANARI_UFIXED8_VEC2);
+  m.attr("UFIXED8_VEC3")  = py::int_((int)ANARI_UFIXED8_VEC3);
+  m.attr("UFIXED8_RGB_SRGB")  = py::int_((int)ANARI_UFIXED8_RGB_SRGB);
+  m.attr("FIXED16_VEC2")  = py::int_((int)ANARI_FIXED16_VEC2);
+  m.attr("FIXED16_VEC3")  = py::int_((int)ANARI_FIXED16_VEC3);
+  m.attr("FLOAT32_MAT3")  = py::int_((int)ANARI_FLOAT32_MAT3);
+  m.attr("FRAME")         = py::int_((int)ANARI_FRAME);
 
   // iw - not anari spelling, but ...
   m.attr("FLOAT")  = py::int_((int)ANARI_FLOAT32);
@@ -173,6 +181,14 @@ PYBIND11_MODULE(pynari, m) {
   object.def("setParameter",  &pynari::Object::set_float16);
   object.def("setParameter",  &pynari::Object::set_float_vec);
 
+  object.def("setParameterRaw", &pynari::Object::set_raw,
+             "sets a parameter of any numerical type from the memory of a buffer",
+             py::arg("name"), py::arg("type"), py::arg("buffer"));
+  object.def("unsetParameter", &pynari::Object::unset);
+  object.def("unsetAllParameters", &pynari::Object::unsetAll);
+  object.def("getProperty", &pynari::Object::getProperty,
+             "value of a property, None if the object does not have it",
+             py::arg("name"), py::arg("type"), py::arg("wait")=true);
   object.def("commitParameters", &pynari::Object::commit);
   object.def("release", &pynari::Object::releaseFromApp);
   // -------------------------------------------------------
@@ -231,6 +247,9 @@ PYBIND11_MODULE(pynari, m) {
     = py::class_<pynari::Frame,pynari::Object,
                  std::shared_ptr<pynari::Frame>>(m, "anari::Frame");
   frame.def("render", &pynari::Frame::render);
+  frame.def("renderAsync", &pynari::Frame::renderAsync);
+  frame.def("ready", &pynari::Frame::ready, py::arg("wait")=false);
+  frame.def("discard", &pynari::Frame::discard);
   frame.def("get", &pynari::Frame::get);
   frame.def("map", &pynari::Frame::map);
   frame.def("unmap", &pynari::Frame::unmap);
@@ -249,6 +268,13 @@ PYBIND11_MODULE(pynari, m) {
   context.def("setParameter",  &pynari::Context::set_ulong);
   context.def("setParameter",  &pynari::Context::set_float);
   context.def("setParameter",  &pynari::Context::set_string);
+  context.def("unsetParameter", &pynari::Context::unset);
+  context.def("getProperty", &pynari::Context::getProperty,
+              py::arg("name"), py::arg("type"), py::arg("wait")=true);
+  context.def("hasParameter", &pynari::Context::hasParameter,
+              "whether the device knows the parameter with this type",
+              py::arg("type"), py::arg("subtype"),
+              py::arg("paramName"), py::arg("paramType"));
   context.def("commitParameters", &pynari::Context::commit);
   context.def("release", &pynari::Context::releaseFromApp);
   
@@ -262,6 +288,17 @@ PYBIND11_MODULE(pynari, m) {
   m.def("take_errors", &pynari::take_errors);
   m.def("raise_on_error", &pynari::raise_on_error);
   m.def("set_raise_on_error", &pynari::set_raise_on_error);
+  m.def("exit_on_fatal_error", &pynari::exit_on_fatal_error);
+  m.def("set_exit_on_fatal_error", &pynari::set_exit_on_fatal_error);
+  m.def("set_message_queue", &pynari::set_message_queue,
+        py::arg("verbosity"));
+  m.def("take_messages", &pynari::take_messages);
+
+  // Libraries and their devices, without creating a device.
+  m.def("hasLibrary", &pynari::hasLibrary, py::arg("libName"));
+  m.def("getDeviceSubtypes", &pynari::getDeviceSubtypes, py::arg("libName"));
+  m.def("getDeviceExtensions", &pynari::getDeviceExtensions,
+        py::arg("libName"), py::arg("devName")="default");
 
   context.def("newCamera",  &pynari::Context::newCamera);
   context.def("newGroup",   &pynari::Context::newGroup);
@@ -283,6 +320,14 @@ PYBIND11_MODULE(pynari, m) {
   context.def("newArray3D", &pynari::Context::newArray3D);
   context.def("newArray",   &pynari::Context::newArray_objects);
   context.def("newArray1D", &pynari::Context::newArray1D_objects);
+  context.def("newInstanceArray", &pynari::Context::newInstanceArray,
+              "creates many transform instances at once, and an array of them",
+              py::arg("groups"), py::arg("groupIndex"), py::arg("transforms"),
+              py::arg("parameters")=py::list(), py::arg("others")=py::list());
+  context.def("newArrayRaw", &pynari::Context::newArrayRaw,
+              "creates an array of size=(width[,height[,depth]]) elements of "
+              "any numerical type with a copy of the memory of the buffer",
+              py::arg("type"), py::arg("size"), py::arg("buffer"));
 
   context.def("getObjectSubtypes",
               &pynari::Context::getObjectSubtypes,

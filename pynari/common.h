@@ -169,4 +169,22 @@ namespace pynari {
   bool raise_on_error();
   void set_raise_on_error(bool enable);
 
+  /*! whether a fatal error reported by a device ends the process
+      (default, as it always was). A host application which embeds
+      python does not want that: with false the error is recorded like
+      any other one, and Frame::render() can raise it. */
+  bool exit_on_fatal_error();
+  void set_exit_on_fatal_error(bool enable);
+
+  /*! keep the messages of devices and libraries for take_messages()
+      instead of printing them to stderr. 'verbosity' says which: 0 none
+      (the default: print as before), 1 errors, 2 also warnings, 3 also
+      performance warnings and infos, 4 everything */
+  void set_message_queue(int verbosity);
+  /*! returns the messages reported since the last call (at most the
+      last 1000) as tuples (verbosity, code, text) and forgets them. The
+      callback itself never enters python: devices report from any
+      thread. */
+  std::vector<std::tuple<int,int,std::string>> take_messages();
+
 }

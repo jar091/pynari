@@ -47,15 +47,49 @@ namespace pynari {
   
   void Frame::render()
   {
+    assertThisObjectIsValid();
     const size_t errorsBefore = error_count();
-    anariRenderFrame(device->handle, (ANARIFrame)handle);
-    anariFrameReady(device->handle, (ANARIFrame)handle, ANARI_WAIT);
+    {
+      const Device::SP keepAlive = device;
+      const ANARIFrame frame = (ANARIFrame)handle;
+      py::gil_scoped_release releaseGIL;
+      anariRenderFrame(keepAlive->handle, frame);
+      anariFrameReady(keepAlive->handle, frame, ANARI_WAIT);
+    }
     if (raise_on_error() && error_count() != errorsBefore) {
       std::string message = "pynari: the device reported errors while rendering:";
       for (const std::string &error : take_errors())
         message += "\n  " + error;
       throw std::runtime_error(message);
     }
+  }
+
+  void Frame::renderAsync()
+  {
+    assertThisObjectIsValid();
+    const Device::SP keepAlive = device;
+    const ANARIFrame frame = (ANARIFrame)handle;
+    py::gil_scoped_release releaseGIL;
+    anariRenderFrame(keepAlive->handle, frame);
+  }
+
+  bool Frame::ready(bool wait)
+  {
+    assertThisObjectIsValid();
+    const Device::SP keepAlive = device;
+    const ANARIFrame frame = (ANARIFrame)handle;
+    py::gil_scoped_release releaseGIL;
+    return anariFrameReady(keepAlive->handle, frame,
+                           wait ? ANARI_WAIT : ANARI_NO_WAIT) != 0;
+  }
+
+  void Frame::discard()
+  {
+    assertThisObjectIsValid();
+    const Device::SP keepAlive = device;
+    const ANARIFrame frame = (ANARIFrame)handle;
+    py::gil_scoped_release releaseGIL;
+    anariDiscardFrame(keepAlive->handle, frame);
   }
 
   uint64_t Frame::map(const std::string &channel)
@@ -104,13 +138,21 @@ namespace pynari {
   py::object Frame::get(const std::string &channelName)
   {
     if (channelName == "channel.color") {
-      uint32_t width, height;
-      ANARIDataType pixelType;
+      assertThisObjectIsValid();
+      uint32_t width = 0, height = 0;
+      ANARIDataType pixelType = ANARI_UNKNOWN;
 
-      const void *mapped
-        = anariMapFrame(device->handle,(ANARIFrame)this->handle,
-                        "channel.color",
-                        &width,&height,&pixelType);
+      const void *mapped = nullptr;
+      {
+        const Device::SP keepAlive = device;
+        const ANARIFrame frameHandle = (ANARIFrame)this->handle;
+        py::gil_scoped_release releaseGIL;
+        mapped = anariMapFrame(keepAlive->handle,frameHandle,
+                               "channel.color",
+                               &width,&height,&pixelType);
+      }
+      if (!mapped)
+        throw std::runtime_error("the device could not map 'channel.color'");
       py::object frame;
       if (pixelType == ANARI_FLOAT32_VEC4) {
         frame
@@ -147,8 +189,52 @@ namespace pynari {
       return frame;
     }
 
-    throw std::runtime_error("unsupported channel name '"+channelName
-                             +"' in pynari::Frame::get()");
+    // all other channels (depth, normal, albedo, ids): an array of
+    // shape (height,width[,components]), None if the device does not
+    // have the channel
+    assertThisObjectIsValid();
+    uint32_t width = 0, height = 0;
+    ANARIDataType pixelType = ANARI_UNKNOWN;
+    const void *mapped = nullptr;
+    {
+      const Device::SP keepAlive = device;
+      const ANARIFrame frame = (ANARIFrame)handle;
+      py::gil_scoped_release releaseGIL;
+      mapped = anariMapFrame(keepAlive->handle,frame,channelName.c_str(),
+                             &width,&height,&pixelType);
+    }
+    if (!mapped)
+      return py::none();
+    const int components = (int)anari::componentsOf(pixelType);
+    py::object result = py::none();
+    std::vector<py::ssize_t> shape = {(py::ssize_t)height,(py::ssize_t)width};
+    if (components > 1)
+      shape.push_back(components);
+    switch (pixelType) {
+    case ANARI_FLOAT32:
+    case ANARI_FLOAT32_VEC2:
+    case ANARI_FLOAT32_VEC3:
+    case ANARI_FLOAT32_VEC4:
+      result = py::array_t<float>(shape,(const float*)mapped);
+      break;
+    case ANARI_UINT32:
+      result = py::array_t<uint32_t>(shape,(const uint32_t*)mapped);
+      break;
+    case ANARI_FIXED16_VEC2:
+    case ANARI_FIXED16_VEC3:
+      result = py::array_t<int16_t>(shape,(const int16_t*)mapped);
+      break;
+    case ANARI_UFIXED8_VEC3:
+    case ANARI_UFIXED8_VEC4:
+    case ANARI_UFIXED8_RGB_SRGB:
+    case ANARI_UFIXED8_RGBA_SRGB:
+      result = py::array_t<uint8_t>(shape,(const uint8_t*)mapped);
+      break;
+    default:
+      break;
+    }
+    anariUnmapFrame(device->handle,(ANARIFrame)handle,channelName.c_str());
+    return result;
   }
 
 }

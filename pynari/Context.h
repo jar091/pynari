@@ -75,6 +75,20 @@ namespace pynari {
                                             const py::list &list); 
     std::shared_ptr<Array> newArray1D_objects(int type,
                                             const py::list &list);
+    std::shared_ptr<Array> newArrayRaw(int type,
+                                       const std::vector<uint64_t> &size,
+                                       const py::buffer &buffer);
+    /*! creates many 'transform' instances at once, for scenes with
+        millions of them: groups[groupIndex[i]] with transforms[i] (16
+        floats, column major). 'parameters' is a list of tuples (name,
+        type, buffer with one element per instance). The instances in
+        'others' are appended. Returns an array of all of them, to be set
+        as parameter 'instance' of a world. */
+    std::shared_ptr<Array> newInstanceArray(const py::list &groups,
+                                            const py::buffer &groupIndex,
+                                            const py::buffer &transforms,
+                                            const py::list &parameters,
+                                            const py::list &others);
     std::shared_ptr<Material> newMaterial(const std::string &type);
     std::shared_ptr<Light> newLight(const std::string &type);
 
@@ -105,6 +119,11 @@ namespace pynari {
     void set_string(const char *name,
                     int type,
                     const std::string &v);
+    void unset(const char *name);
+    py::object getProperty(const char *name, int type, bool wait);
+    /*! whether the device knows the parameter (with that type) */
+    bool hasParameter(int type, const std::string &subtype,
+                      const std::string &paramName, int paramType);
     void commit();
 
     /*! this gets called if - and only if - the python app calls
@@ -121,4 +140,15 @@ namespace pynari {
 
   std::shared_ptr<Context> createContext(const std::string &libName,
 					 const std::string &devName="default");
+
+  /*! whether the ANARI library can be loaded. The name can be followed
+      by a comma and the directory of the library ("barney,/opt/lib/") */
+  bool hasLibrary(const std::string &libName);
+  /*! names of the devices of a library; empty if it can't be loaded */
+  std::vector<std::string> getDeviceSubtypes(const std::string &libName);
+  /*! extensions of a device of a library, without creating the device */
+  std::vector<std::string> getDeviceExtensions(const std::string &libName,
+                                               const std::string &devName);
+  py::object getPropertyOf(anari::Device device, anari::Object object,
+                           const char *name, int type, bool wait);
 }

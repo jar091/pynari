@@ -28,8 +28,21 @@ namespace pynari {
           const py::buffer &buffer);
     Array(Device::SP device, anari::DataType type,
           const std::vector<Object::SP> &list);
+    /*! array of 'size' = (width[,height[,depth]]) elements of any
+        numerical type, with a copy of the memory of the buffer */
+    Array(Device::SP device, anari::DataType type,
+          const std::vector<uint64_t> &size,
+          const py::buffer &buffer);
     virtual ~Array();
     std::string toString() const override { return "pynari::Array"; }
+
+    /*! array of objects which were created together with it and which
+        python has no handles for */
+    Array(Device::SP device, anari::DataType type,
+          anari::Array1D array,
+          std::vector<ANARIObject> &&ownedObjects);
+    void releaseOwned() override;
+    std::vector<ANARIObject> owned;
 
     ANARIDataType anariType() const override
     {

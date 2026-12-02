@@ -82,6 +82,7 @@ namespace pynari {
     // still alive
     if (handle) {
       assert(device);
+      releaseOwned();
       anariRelease(device->handle,handle);
       handle = {};
     }
@@ -132,14 +133,120 @@ namespace pynari {
 
   void Object::assertThisObjectIsValid()
   {
-    assert(this->handle);
-    assert(this->device);
+    // an exception rather than an assert(): passing a null handle to
+    // the device crashes the process, which python code can trigger
+    // by using an object after its (or its device's) release()
+    if (!this->handle || !this->device || !this->device->handle)
+      throw std::runtime_error
+        ("#pynari: "+toString()+" was already released, or could not be created");
   }
-  
+
   void Object::commit()
   {
     assertThisObjectIsValid();
-    anariCommitParameters(device->handle,this->handle);
+    const Device::SP keepAlive = device;
+    const anari::Object object = handle;
+    // committing can be slow (acceleration structures, shader
+    // compilation), let other python threads run
+    py::gil_scoped_release releaseGIL;
+    anariCommitParameters(keepAlive->handle,object);
+  }
+
+  void Object::set_raw(const char *name, int type, const py::buffer &buffer)
+  {
+    assertThisObjectIsValid();
+    py::buffer_info info = buffer.request();
+    if (type == ANARI_STRING || anari::isObject((anari::DataType)type))
+      throw std::runtime_error("#pynari: setParameterRaw() is not for strings and objects");
+    const size_t expected = anari::sizeOf((anari::DataType)type);
+    if (!PyBuffer_IsContiguous(info.view(),'C')
+        || (size_t)(info.size*info.itemsize) != expected)
+      throw std::runtime_error
+        (std::string("#pynari: setParameterRaw('")+name+"') expects a contiguous buffer of "
+         +std::to_string(expected)+" bytes");
+    anariSetParameter(device->handle,handle,name,type,info.ptr);
+  }
+
+  void Object::unset(const char *name)
+  {
+    assertThisObjectIsValid();
+    anariUnsetParameter(device->handle,handle,name);
+  }
+
+  void Object::unsetAll()
+  {
+    assertThisObjectIsValid();
+    anariUnsetAllParameters(device->handle,handle);
+  }
+
+  template<typename T>
+  static py::object tupleOf(const void *memory, int count)
+  {
+    const T *v = (const T *)memory;
+    if (count == 1)
+      return py::cast(v[0]);
+    py::tuple result(count);
+    for (int i=0;i<count;i++)
+      result[i] = py::cast(v[i]);
+    return result;
+  }
+
+  py::object getPropertyOf(anari::Device device, anari::Object object,
+                           const char *name, int type, bool wait)
+  {
+    const ANARIWaitMask mask = wait ? ANARI_WAIT : ANARI_NO_WAIT;
+    if (type == ANARI_STRING) {
+      int found = 0;
+      std::vector<char> text;
+      {
+        py::gil_scoped_release releaseGIL;
+        uint64_t length = 0;
+        const std::string lengthName = std::string(name)+".size";
+        found = anariGetProperty(device,object,lengthName.c_str(),ANARI_UINT64,
+                                 &length,sizeof(length),mask);
+        text.assign(found ? size_t(length)+2 : 4096,0);
+        found = anariGetProperty(device,object,name,ANARI_STRING,
+                                 text.data(),text.size()-1,mask);
+      }
+      if (!found) return py::none();
+      return py::cast(std::string(text.data()));
+    }
+    const size_t numBytes = anari::sizeOf((anari::DataType)type);
+    alignas(16) char memory[256] = {};
+    if (numBytes == 0 || numBytes > sizeof(memory))
+      throw std::runtime_error("#pynari: unsupported property type");
+    int found = 0;
+    {
+      py::gil_scoped_release releaseGIL;
+      found = anariGetProperty(device,object,name,type,memory,numBytes,mask);
+    }
+    if (!found) return py::none();
+    switch (type) {
+    case ANARI_BOOL:         return py::cast(*(const int32_t*)memory != 0);
+    case ANARI_INT32:        return tupleOf<int32_t>(memory,1);
+    case ANARI_INT32_VEC2:   return tupleOf<int32_t>(memory,2);
+    case ANARI_INT32_VEC3:   return tupleOf<int32_t>(memory,3);
+    case ANARI_UINT32:       return tupleOf<uint32_t>(memory,1);
+    case ANARI_UINT32_VEC2:  return tupleOf<uint32_t>(memory,2);
+    case ANARI_UINT32_VEC3:  return tupleOf<uint32_t>(memory,3);
+    case ANARI_INT64:        return tupleOf<int64_t>(memory,1);
+    case ANARI_UINT64:       return tupleOf<uint64_t>(memory,1);
+    case ANARI_FLOAT32:      return tupleOf<float>(memory,1);
+    case ANARI_FLOAT32_VEC2: return tupleOf<float>(memory,2);
+    case ANARI_FLOAT32_VEC3: return tupleOf<float>(memory,3);
+    case ANARI_FLOAT32_VEC4: return tupleOf<float>(memory,4);
+    case ANARI_FLOAT32_BOX1: return tupleOf<float>(memory,2);
+    case ANARI_FLOAT32_BOX3: return tupleOf<float>(memory,6);
+    default:
+      throw std::runtime_error("#pynari: unsupported property type");
+    }
+  }
+
+  py::object Object::getProperty(const char *name, int type, bool wait)
+  {
+    assertThisObjectIsValid();
+    const Device::SP keepAlive = device;
+    return getPropertyOf(keepAlive->handle,handle,name,type,wait);
   }
 
   void Object::releaseFromApp()
@@ -186,7 +293,9 @@ namespace pynari {
     std::vector<ANARIObject> objects;
     for (auto item : list) {
       Object::SP object = item.cast<Object::SP>();
-      assert(object);
+      if (!object)
+        throw std::runtime_error("#pynari: None in a list of objects");
+      object->assertThisObjectIsValid();
       ANARIObject handle = object->handle;
       objects.push_back(handle);
     }
@@ -307,6 +416,7 @@ namespace pynari {
     assertThisObjectIsValid();
     /* TODO: do some checking if 'type' matches anariType() */
     if (object) {
+      object->assertThisObjectIsValid();
       if (type != object->anariType())
         std::cerr << "#pynari: warning - set(...type,object) called with an object "
                   << "that has different type than the provided type (object itself is "

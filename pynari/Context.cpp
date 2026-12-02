@@ -35,6 +35,7 @@
 # include <dlfcn.h>
 #endif
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #ifdef PYNARI_HAVE_CUDA
 # include <cuda_runtime.h>
@@ -124,12 +125,70 @@ namespace pynari {
     raiseOnErrorFlag() = enable;
   }
 
+  static bool &exitOnFatalErrorFlag()
+  {
+    static bool flag = true;
+    return flag;
+  }
+
+  bool exit_on_fatal_error()
+  {
+    return exitOnFatalErrorFlag();
+  }
+
+  void set_exit_on_fatal_error(bool enable)
+  {
+    exitOnFatalErrorFlag() = enable;
+  }
+
+  // Messages for take_messages(), see common.h.
+  static std::atomic<int> messageQueueVerbosity{0};
+  static std::vector<std::tuple<int,int,std::string>> queuedMessages;
+
+  void set_message_queue(int verbosity)
+  {
+    messageQueueVerbosity = verbosity;
+  }
+
+  std::vector<std::tuple<int,int,std::string>> take_messages()
+  {
+    std::lock_guard<std::mutex> lock(errorMutex);
+    std::vector<std::tuple<int,int,std::string>> result;
+    result.swap(queuedMessages);
+    return result;
+  }
+
+  /*! returns whether messages are queued instead of printed */
+  static bool queueMessage(ANARIStatusSeverity severity, int code,
+                           const char *message)
+  {
+    const int wanted = messageQueueVerbosity;
+    if (wanted == 0)
+      return false;
+    int verbosity = 4;
+    switch (severity) {
+    case ANARI_SEVERITY_FATAL_ERROR:
+    case ANARI_SEVERITY_ERROR:               verbosity = 1; break;
+    case ANARI_SEVERITY_WARNING:             verbosity = 2; break;
+    case ANARI_SEVERITY_PERFORMANCE_WARNING:
+    case ANARI_SEVERITY_INFO:                verbosity = 3; break;
+    default: break;
+    }
+    if (verbosity <= wanted) {
+      std::lock_guard<std::mutex> lock(errorMutex);
+      queuedMessages.emplace_back(verbosity,code,message ? message : "");
+      if (queuedMessages.size() > 1000)
+        queuedMessages.erase(queuedMessages.begin());
+    }
+    return true;
+  }
+
   static void statusFunc(const void * /*userData*/,
                          ANARIDevice /*device*/,
                          ANARIObject source,
                          ANARIDataType /*sourceType*/,
                          ANARIStatusSeverity severity,
-                         ANARIStatusCode /*code*/,
+                         ANARIStatusCode code,
                          const char *message)
   {
 #ifndef NDEBUG
@@ -137,9 +196,18 @@ namespace pynari {
 #else
     const int level = log_level();
 #endif
+    if (queueMessage(severity,(int)code,message)) {
+      if (severity == ANARI_SEVERITY_FATAL_ERROR
+          || severity == ANARI_SEVERITY_ERROR)
+        recordError(message);
+      if (severity != ANARI_SEVERITY_FATAL_ERROR || !exitOnFatalErrorFlag())
+        return;
+    }
     if (severity == ANARI_SEVERITY_FATAL_ERROR) {
       fprintf(stderr, "[FATAL][%p] %s\n", source, message);
-      std::exit(1);
+      if (exitOnFatalErrorFlag())
+        std::exit(1);
+      recordError(message);
     } else if (severity == ANARI_SEVERITY_ERROR) {
       fprintf(stderr, "[ERROR][%p] %s\n", source, message);
       recordError(message);
@@ -164,6 +232,52 @@ namespace pynari {
     return false;
   }
 
+  // Libraries are never unloaded: some back-ends register exit handlers
+  // or keep global GPU state which does not survive that.
+  static anari::Library getLibrary(const std::string &libName)
+  {
+    static std::mutex mutex;
+    static std::map<std::string,anari::Library> libraries;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto it = libraries.find(libName);
+    if (it != libraries.end())
+      return it->second;
+    anari::Library library = anari::loadLibrary(libName.c_str(), statusFunc);
+    if (library)
+      libraries[libName] = library;
+    return library;
+  }
+
+  bool hasLibrary(const std::string &libName)
+  {
+    return getLibrary(libName) != nullptr;
+  }
+
+  std::vector<std::string> getDeviceSubtypes(const std::string &libName)
+  {
+    std::vector<std::string> result;
+    anari::Library library = getLibrary(libName);
+    if (!library)
+      return result;
+    const char **names = anariGetDeviceSubtypes(library);
+    while (names && *names)
+      result.push_back(*names++);
+    return result;
+  }
+
+  std::vector<std::string> getDeviceExtensions(const std::string &libName,
+                                               const std::string &devName)
+  {
+    std::vector<std::string> result;
+    anari::Library library = getLibrary(libName);
+    if (!library)
+      return result;
+    const char **names = anariGetDeviceExtensions(library,devName.c_str());
+    while (names && *names)
+      result.push_back(*names++);
+    return result;
+  }
+
   anari::Device createDevice(std::string libName,
                              const std::string devName)
   {
@@ -178,13 +292,15 @@ namespace pynari {
               << libName
               << "'"
               << OWL_TERMINAL_DEFAULT << std::endl;
-    anari::Library library
-      = anari::loadLibrary(libName.c_str(), statusFunc);
+    anari::Library library = getLibrary(libName);
     if (!library)
       throw std::runtime_error("pynari: could not load anari library '"
                                +libName+"'");
     anari::Device _device
       = anari::newDevice(library, devName.c_str());
+    if (!_device)
+      throw std::runtime_error("pynari: could not create device '"+devName
+                               +"' of anari library '"+libName+"'");
     // anariCommitParameters(_device,_device);
     return _device;
   }
@@ -378,14 +494,14 @@ namespace pynari {
       (device->handle, type, subType.c_str(), paramName.c_str(), paramType,
        "description", ANARI_STRING);
 
-    std::string desc = pDesc;
+    std::string desc = pDesc ? pDesc : "";
     py::object descObj = py::cast(desc);
     ret["description"] = descObj;
 
-    const bool *pReqd = (const bool *)anariGetParameterInfo
+    const uint8_t *pReqd = (const uint8_t *)anariGetParameterInfo
       (device->handle, type, subType.c_str(), paramName.c_str(), paramType,
        "required", ANARI_BOOL);
-    ret["required"] = py::cast(*pReqd);
+    ret["required"] = py::cast(pReqd && *pReqd != 0);
     
     return ret;
   }
@@ -401,7 +517,7 @@ namespace pynari {
       = (const char *)
       anariGetObjectInfo(device->handle, type, subtype.c_str(),
                          "description", ANARI_STRING);
-    std::string desc = pDesc;
+    std::string desc = pDesc ? pDesc : "";
     py::object descObj = py::cast(desc);
     ret["description"] = descObj;
 
@@ -418,7 +534,7 @@ namespace pynari {
         // params.push_back(p->name);
         paramFields["name"] = py::cast(std::string(p->name));
         paramFields["type"] = py::cast((int)p->type);
-        paramFields["type_name"] = py::cast(to_string(p->type));
+        paramFields["type_name"] = py::cast(std::string(anari::toString(p->type)));
         params.push_back(py::cast(paramFields));
         p++;
       };
@@ -508,9 +624,141 @@ namespace pynari {
     }
   }
 
+  std::shared_ptr<Array>
+  Context::newArrayRaw(int type,
+                       const std::vector<uint64_t> &size,
+                       const py::buffer &buffer)
+  {
+    return std::make_shared<Array>(device,(anari::DataType)type,size,buffer);
+  }
+
+  std::shared_ptr<Array>
+  Context::newInstanceArray(const py::list &groups,
+                            const py::buffer &groupIndex,
+                            const py::buffer &transforms,
+                            const py::list &parameters,
+                            const py::list &others)
+  {
+    std::vector<ANARIGroup> groupHandles;
+    for (auto item : groups) {
+      Object::SP object = item.cast<Object::SP>();
+      if (!object)
+        throw std::runtime_error("#pynari: None in a list of objects");
+      object->assertThisObjectIsValid();
+      groupHandles.push_back((ANARIGroup)object->handle);
+    }
+    std::vector<ANARIObject> otherHandles;
+    for (auto item : others) {
+      Object::SP object = item.cast<Object::SP>();
+      if (!object)
+        throw std::runtime_error("#pynari: None in a list of objects");
+      object->assertThisObjectIsValid();
+      otherHandles.push_back(object->handle);
+    }
+
+    auto numBytesOf = [](const py::buffer_info &info) {
+      if (!PyBuffer_IsContiguous(info.view(),'C'))
+        throw std::runtime_error("#pynari: newInstanceArray() expects contiguous buffers");
+      return size_t(info.size)*size_t(info.itemsize);
+    };
+    py::buffer_info indexInfo = groupIndex.request();
+    const size_t count = numBytesOf(indexInfo)/sizeof(uint32_t);
+    const uint32_t *index = (const uint32_t *)indexInfo.ptr;
+    py::buffer_info transformInfo = transforms.request();
+    if (numBytesOf(transformInfo) != count*16*sizeof(float))
+      throw std::runtime_error("#pynari: newInstanceArray() expects 16 floats per instance");
+    const float *matrix = (const float *)transformInfo.ptr;
+    for (size_t i=0;i<count;i++)
+      if (index[i] >= groupHandles.size())
+        throw std::runtime_error("#pynari: newInstanceArray() got an invalid group index");
+    if (count+otherHandles.size() == 0)
+      throw std::runtime_error("#pynari: empty array");
+
+    struct Parameter {
+      std::string name;
+      ANARIDataType type;
+      const char *data;
+      size_t stride;
+    };
+    std::vector<Parameter> params;
+    std::vector<py::buffer_info> keepAlive;
+    for (auto item : parameters) {
+      py::tuple t = item.cast<py::tuple>();
+      Parameter p;
+      p.name = t[0].cast<std::string>();
+      p.type = (ANARIDataType)t[1].cast<int>();
+      if (p.type == ANARI_STRING || anari::isObject(p.type))
+        throw std::runtime_error("#pynari: newInstanceArray() takes parameters of numbers only");
+      p.stride = anari::sizeOf(p.type);
+      keepAlive.push_back(t[2].cast<py::buffer>().request());
+      if (numBytesOf(keepAlive.back()) != count*p.stride)
+        throw std::runtime_error("#pynari: newInstanceArray(): wrong size of parameter '"
+                                 +p.name+"'");
+      p.data = (const char *)keepAlive.back().ptr;
+      params.push_back(p);
+    }
+
+    std::vector<ANARIObject> created;
+    anari::Array1D array = {};
+    const Device::SP dev = device;
+    {
+      py::gil_scoped_release releaseGIL;
+      ANARIDevice d = dev->handle;
+      created.reserve(count);
+      for (size_t i=0;i<count;i++) {
+        ANARIInstance instance = anariNewInstance(d,"transform");
+        if (!instance)
+          break;
+        created.push_back((ANARIObject)instance);
+        anariSetParameter(d,instance,"group",ANARI_GROUP,&groupHandles[index[i]]);
+        anariSetParameter(d,instance,"transform",ANARI_FLOAT32_MAT4,matrix+16*i);
+        for (const Parameter &p : params)
+          anariSetParameter(d,instance,p.name.c_str(),p.type,p.data+i*p.stride);
+        anariCommitParameters(d,instance);
+      }
+      if (created.size() == count) {
+        array = anariNewArray1D(d,nullptr,nullptr,nullptr,ANARI_INSTANCE,
+                                count+otherHandles.size());
+        ANARIObject *mapped = array ? (ANARIObject *)anariMapArray(d,array) : nullptr;
+        if (mapped) {
+          std::copy(created.begin(),created.end(),mapped);
+          std::copy(otherHandles.begin(),otherHandles.end(),mapped+count);
+          anariUnmapArray(d,array);
+        }
+      }
+      if (!array)
+        for (ANARIObject object : created)
+          anariRelease(d,object);
+    }
+    if (!array)
+      throw std::runtime_error("#pynari: the device could not create the instances");
+    return std::make_shared<Array>(dev,ANARI_INSTANCE,array,std::move(created));
+  }
+
+  void Context::unset(const char *name)
+  {
+    anariUnsetParameter(device->handle,device->handle,name);
+  }
+
+  py::object Context::getProperty(const char *name, int type, bool wait)
+  {
+    const Device::SP keepAlive = device;
+    return getPropertyOf(keepAlive->handle,keepAlive->handle,name,type,wait);
+  }
+
+  bool Context::hasParameter(int type, const std::string &subtype,
+                             const std::string &paramName, int paramType)
+  {
+    return anariGetParameterInfo
+      (device->handle, type, subtype.c_str(), paramName.c_str(), paramType,
+       "description", ANARI_STRING) != nullptr;
+  }
+
   void Context::commit()
   {
-    anariCommitParameters(device->handle,device->handle);
+    const Device::SP keepAlive = device;
+    py::gil_scoped_release releaseGIL;
+    anariCommitParameters(keepAlive->handle,keepAlive->handle);
   }
   
 }

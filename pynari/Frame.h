@@ -39,6 +39,12 @@ namespace pynari {
     /*! trigger rendering a frame; unlike native anari that not only
         starts the frame, it also waits for it to finish */
     void render();
+    /*! start rendering a frame, without waiting for it */
+    void renderAsync();
+    /*! whether the frame is done, optionally waiting for it */
+    bool ready(bool wait);
+    /*! ask the device to stop rendering the frame */
+    void discard();
     uint64_t map(const std::string &channel);
     void unmap(const std::string &channel);
 

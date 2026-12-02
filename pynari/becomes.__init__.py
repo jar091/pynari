@@ -5,6 +5,13 @@ from .pynari import error_count
 from .pynari import take_errors
 from .pynari import raise_on_error
 from .pynari import set_raise_on_error
+from .pynari import exit_on_fatal_error
+from .pynari import set_exit_on_fatal_error
+from .pynari import set_message_queue
+from .pynari import take_messages
+from .pynari import hasLibrary
+from .pynari import getDeviceSubtypes
+from .pynari import getDeviceExtensions
 
 from .pynari import DATA_TYPE
 from .pynari import STRING
@@ -21,6 +28,7 @@ from .pynari import WORLD
 from .pynari import VOLUME
 from .pynari import SAMPLER
 from .pynari import GROUP
+from .pynari import INSTANCE
 
 
 from .pynari import ARRAY
@@ -66,6 +74,14 @@ from .pynari import FLOAT32_MAT4
 
 from .pynari import UFIXED8_VEC4
 from .pynari import UFIXED8_RGBA_SRGB
+from .pynari import UFIXED8
+from .pynari import UFIXED8_VEC2
+from .pynari import UFIXED8_VEC3
+from .pynari import UFIXED8_RGB_SRGB
+from .pynari import FIXED16_VEC2
+from .pynari import FIXED16_VEC3
+from .pynari import FLOAT32_MAT3
+from .pynari import FRAME
 
 from .pynari import FLOAT
 from .pynari import float

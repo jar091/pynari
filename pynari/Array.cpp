@@ -149,7 +149,9 @@ namespace pynari {
     assertThisObjectIsValid();
     std::vector<ANARIObject> anariObjects;
     for (auto object : objects) {
-      assert(object);
+      if (!object)
+        throw std::runtime_error("#pynari: None in a list of objects");
+      object->assertThisObjectIsValid();
       ANARIObject handle = object->handle;
       anariObjects.push_back(handle);
     }
@@ -158,6 +160,78 @@ namespace pynari {
       = (ANARIObject*)anariMapArray(device->handle,array);
     std::copy(anariObjects.begin(),anariObjects.end(),mapped);
     anariUnmapArray(device->handle,array);
+  }
+
+  Array::Array(Device::SP device,
+               anari::DataType type,
+               const std::vector<uint64_t> &size,
+               const py::buffer &buffer)
+    : Object(device),
+      nDims((int)size.size()),
+      elementType(type),
+      numObjects(0)
+  {
+    if (nDims < 1 || nDims > 3)
+      throw std::runtime_error("#pynari: arrays have one to three dimensions");
+    if (anari::isObject(type) || type == ANARI_STRING)
+      throw std::runtime_error("#pynari: newArrayRaw() is for arrays of numbers only");
+    py::buffer_info info = buffer.request();
+    uint64_t numElements = 1;
+    for (uint64_t dim : size)
+      numElements *= dim;
+    const uint64_t numBytes = numElements*anari::sizeOf(type);
+    if (numBytes == 0)
+      throw std::runtime_error("#pynari: empty array");
+    if (!PyBuffer_IsContiguous(info.view(),'C')
+        || uint64_t(info.size)*uint64_t(info.itemsize) != numBytes)
+      throw std::runtime_error
+        ("#pynari: newArrayRaw() expects a contiguous buffer of "
+         +std::to_string(numBytes)+" bytes, got "
+         +std::to_string(info.size*info.itemsize));
+    ANARIDevice d = device->handle;
+    const void *source = info.ptr;
+    anari::Array array = {};
+    {
+      py::gil_scoped_release releaseGIL;
+      if (nDims == 1)
+        array = anariNewArray1D(d,nullptr,nullptr,nullptr,type,size[0]);
+      else if (nDims == 2)
+        array = anariNewArray2D(d,nullptr,nullptr,nullptr,type,size[0],size[1]);
+      else
+        array = anariNewArray3D(d,nullptr,nullptr,nullptr,type,
+                                size[0],size[1],size[2]);
+      void *mapped = array ? anariMapArray(d,array) : nullptr;
+      if (mapped) {
+        ::memcpy(mapped,source,numBytes);
+        anariUnmapArray(d,array);
+      } else if (array) {
+        anariRelease(d,array);
+        array = {};
+      }
+    }
+    if (!array)
+      throw std::runtime_error("#pynari: the device could not create the array");
+    this->handle = array;
+  }
+
+  Array::Array(Device::SP device,
+               anari::DataType type,
+               anari::Array1D array,
+               std::vector<ANARIObject> &&ownedObjects)
+    : Object(device),
+      owned(std::move(ownedObjects)),
+      nDims(1),
+      elementType(type),
+      numObjects((int)owned.size())
+  {
+    this->handle = array;
+  }
+
+  void Array::releaseOwned()
+  {
+    for (ANARIObject object : owned)
+      anariRelease(device->handle,object);
+    owned.clear();
   }
 
   Array::~Array()

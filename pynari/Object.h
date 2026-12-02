@@ -111,6 +111,15 @@ namespace pynari {
                       const std::vector<uint> &v);
     void assertThisObjectIsValid();
 
+    /*! set a parameter of any (non-object) type from the memory of a
+        buffer, which has to have exactly the size of that type */
+    void set_raw(const char *name, int type, const py::buffer &buffer);
+    void unset(const char *name);
+    void unsetAll();
+    /*! value of a property as int, float, bool, string, or tuple of
+        these; None if the object does not have the property */
+    py::object getProperty(const char *name, int type, bool wait);
+
     /*! this is the function that gets called when the *app* calls
         release on an object handle */
     void releaseFromApp();
@@ -135,6 +144,10 @@ namespace pynari {
         isn't clean _at all_, but we'll still release ni a clean
         order */
     void releaseInternalDataAndDeregisterOnDevice();
+
+    /*! called before the handle of this object is released, for
+        objects which own more than that handle */
+    virtual void releaseOwned() {}
 
     /*! for objects that die while still having an active device
         handle (ie, it dies in python garbage collectio without haivng
