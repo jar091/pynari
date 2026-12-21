@@ -3,7 +3,8 @@ import numpy as np
 #from pynari import *
 import pynari as anari
 import random
-import sys, getopt,PIL
+import sys, getopt
+import PIL.Image
 
 print('@pynari: -------------------------------------------------------')
 print('@pynari: running sampler-image3d - two triangles')
@@ -16,10 +17,10 @@ out_file_name = ''
 args = sys.argv[1:]
 opts, args = getopt.getopt(args,"hmo:",["magnetic","help","output="])
 for opt,arg in opts:
-    if opt == '-h':
-        printf('sampler-image3d.py [-o outfile.jpg]')
+    if opt in ('-h','--help'):
+        print('sampler-image3d-borderColor.py [-o outfile.jpg]')
         sys.exit(0)
-    elif opt == '-o':
+    elif opt in ('-o','--output'):
         out_file_name = arg
 
 N = 16
@@ -112,7 +113,7 @@ bg_gradient = device.newArray2D(anari.float4, bg_values)
 renderer = device.newRenderer('default')
 renderer.setParameter('ambientRadiance',anari.FLOAT32, 1.)
 renderer.setParameter('background', anari.ARRAY2D, bg_gradient)
-if anari.has_cuda_capable_gpu():
+if anari.has_gpu():
     # actually we have denoising on the gpu, so probably need way less...
     renderer.setParameter('pixelSamples', anari.INT32, 1024)
 else:

@@ -6,7 +6,8 @@ import numpy as np
 #from pynari import *
 import pynari as anari
 import random
-import sys, getopt,PIL
+import sys, getopt
+import PIL.Image
 import math
 
 fb_size = (1024,1024)
@@ -227,8 +228,8 @@ bg_gradient = device.newArray2D(anari.float4, bg_values)
 renderer = device.newRenderer('default')
 renderer.setParameter('ambientRadiance',anari.FLOAT32, .04)
 renderer.setParameter('background', anari.ARRAY2D, bg_gradient)
-if anari.has_cuda_capable_gpu():
-   print('@pynari: detected cuda-capable GPU; using higher res and sample count')
+if anari.has_gpu():
+   print('@pynari: detected a GPU; using higher res and sample count')
    renderer.setParameter('pixelSamples', anari.INT32, 16)
 else:
    renderer.setParameter('pixelSamples', anari.INT32, 4)
@@ -254,10 +255,10 @@ out_file_name = ''
 args = sys.argv[1:]
 opts, args = getopt.getopt(args,"ho:",["help","output="])
 for opt,arg in opts:
-    if opt == '-h':
-        printf('sample02.py [-o outfile.jpg]')
+    if opt in ('-h','--help'):
+        print('sample04_pointLight.py [-o outfile.jpg]')
         sys.exit(0)
-    elif opt == '-o':
+    elif opt in ('-o','--output'):
         out_file_name = arg
 
 if out_file_name == '':

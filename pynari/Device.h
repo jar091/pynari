@@ -17,6 +17,7 @@
 #pragma once
 
 #include "pynari/common.h"
+#include "pynari/Library.h"
 #include <set>
 #include <memory>
 
@@ -25,7 +26,7 @@
 namespace pynari {
   struct Object;
   struct Array;
-  
+
   /*! wrapper object for an ANARIDevice - note that the 'device'
       created by the python app is actually a 'Context' - not this
       device: the context is what a pynari app talks to (through
@@ -34,8 +35,8 @@ namespace pynari {
       other object (including said context) has gone out of scope. */
   struct Device : public std::enable_shared_from_this<Device> {
     typedef std::shared_ptr<Device> SP;
-    
-    Device(anari::Device handle);
+
+    Device(const Library::SP &library, anari::Device handle);
     virtual ~Device();
 
     /*! this gets called if - and only if - the python app calls
@@ -50,15 +51,17 @@ namespace pynari {
     std::shared_ptr<Array> newArray1D(int type, const py::buffer &buffer);
     std::shared_ptr<Array> newArray2D(int type, const py::buffer &buffer);
     std::shared_ptr<Array> newArray3D(int type, const py::buffer &buffer);
-    
-    
-    std::set<Object*> listOfAllObjectsCreatedOnThisDevice;
+
+
+    std::set<Object *> listOfAllObjectsCreatedOnThisDevice;
 
     /*! if enabled (via env-var PYNARI_WARN_MISSING_RELEASES) this
         will print warning messages when objects to out of scope
         without having been properly released */
     const bool warnMissingReleases;
     anari::Device handle = 0;
+    /*! the library this device was created from */
+    const Library::SP library;
   };
 
 }

@@ -4,7 +4,7 @@ import math
 import numpy as np
 import matplotlib.pyplot as plt
 import sys, getopt
-import PIL
+import PIL.Image
 import os
 
 executable_path = os.path.abspath(__file__)
@@ -94,7 +94,7 @@ bg_gradient = device.newArray2D(anari.float4, bg_values)
 
 
 renderer = device.newRenderer('default')
-if anari.has_cuda_capable_gpu():
+if anari.has_gpu():
     renderer.setParameter('pixelSamples', anari.INT32, 128)
 else:
     renderer.setParameter('pixelSamples', anari.INT32, 8)
@@ -122,10 +122,10 @@ out_file_name = 'output.png'
 args = sys.argv[1:]
 opts, args = getopt.getopt(args,"ho:",["help","output="])
 for opt,arg in opts:
-    if opt == '-h':
-        printf('run.py [-o outfile.jpg]')
+    if opt in ('-h','--help'):
+        print('geometry-spheres-with-sampler1D.py [-o outfile.jpg]')
         sys.exit(0)
-    elif opt == '-o':
+    elif opt in ('-o','--output'):
         out_file_name = arg
 
 im = PIL.Image.fromarray(pixels)

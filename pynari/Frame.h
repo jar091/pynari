@@ -26,34 +26,35 @@ namespace pynari {
   struct Camera;
   struct FrameBuffer;
   struct Data;
-  
+
   struct Frame : public Object {
     typedef std::shared_ptr<Frame> SP;
-    
+
     Frame(Device::SP device);
     ~Frame() override;
-    
+
     std::string toString() const override;
     ANARIDataType anariType() const override { return ANARI_FRAME; }
 
-    /*! trigger rendering a frame; unlike native anari that not only
-        starts the frame, it also waits for it to finish */
-    void render();
+    /*! trigger rendering a frame; unlike native anari this (by
+        default, wait=true) not only starts the frame, but also waits
+        for it to finish */
+    void render(bool wait);
     /*! start rendering a frame, without waiting for it */
     void renderAsync();
-    /*! whether the frame is done, optionally waiting for it */
-    bool ready(bool wait);
-    /*! ask the device to stop rendering the frame */
+    /*! checks (NO_WAIT) or waits for (WAIT) the frame to complete */
+    bool ready(int waitMask);
+    /*! tells the device to cancel a frame that is currently rendering */
     void discard();
     uint64_t map(const std::string &channel);
     void unmap(const std::string &channel);
 
     void readGPU(uint64_t devicePtr, const std::string &channel);
-    
+
     /*! read a given frame buffer channel, and return it in a
-        np::array of proper dimensions */
+        np::array of proper dimensions; None if the device does not
+        have the channel */
     py::object get(const std::string &channelName);
-    
   };
 
 }

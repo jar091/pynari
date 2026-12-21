@@ -3,14 +3,15 @@ import numpy as np
 #from pynari import *
 import pynari as anari
 import random
-import sys, getopt,PIL
+import sys, getopt
+import PIL.Image
 
-if anari.has_cuda_capable_gpu():
-   print('@pynari: detected cuda-capable GPU; using higher res and sample count')
+if anari.has_gpu():
+   print('@pynari: detected a GPU; using higher res and sample count')
    fb_size = (1600,800)
    num_paths_per_pixel = 32
 else:   
-   print('@pynari: no CUDA-capable GPU detected, reducing sample count')
+   print('@pynari: no GPU detected, reducing sample count')
    fb_size = (800,400)
    num_paths_per_pixel = 4
 look_from = (13., 2., 3.)
@@ -51,6 +52,8 @@ def make_dielectric(ior):
     mat = device.newMaterial('physicallyBased')
     mat.setParameter('baseColor',anari.float3,(1.,1.,1.))
     mat.setParameter('transmission',anari.FLOAT32,1.)
+    # (roughness defaults to 1, which would be frosted glass)
+    mat.setParameter('roughness',anari.FLOAT32,0.)
     mat.setParameter('specular',anari.FLOAT32,0.)
     mat.setParameter('metallic',anari.FLOAT32,0.)
     mat.setParameter('ior',anari.FLOAT32,ior)
@@ -149,10 +152,10 @@ out_file_name = ''
 args = sys.argv[1:]
 opts, args = getopt.getopt(args,"ho:",["help","output="])
 for opt,arg in opts:
-    if opt == '-h':
-        printf('sample02.py [-o outfile.jpg]')
+    if opt in ('-h','--help'):
+        print('sample02.py [-o outfile.jpg]')
         sys.exit(0)
-    elif opt == '-o':
+    elif opt in ('-o','--output'):
         out_file_name = arg
 
 if out_file_name == '':

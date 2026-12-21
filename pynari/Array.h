@@ -22,9 +22,8 @@ namespace pynari {
 
   struct Array : public Object {
     typedef std::shared_ptr<Array> SP;
-    
-    Array(Device::SP device, int dims,
-          anari::DataType type,
+
+    Array(Device::SP device, int dims, anari::DataType type,
           const py::buffer &buffer);
     Array(Device::SP device, anari::DataType type,
           const std::vector<Object::SP> &list);
@@ -34,6 +33,11 @@ namespace pynari {
           const std::vector<uint64_t> &size,
           const py::buffer &buffer);
     virtual ~Array();
+
+    /*! maps the array, and returns a numpy view into its memory;
+        must be followed by unmap() */
+    py::array map();
+    void unmap();
     std::string toString() const override { return "pynari::Array"; }
 
     /*! array of objects which were created together with it and which
@@ -53,11 +57,13 @@ namespace pynari {
       default: throw std::runtime_error("array type not implemented");
       }
     };
-    
+
     /*! number of DIMENSIONS of this array, NOT the 'size' */
-    int                   nDims  = -1;
+    int nDims = -1;
     anari::DataType const elementType;
-    int                   numObjects = 0;
+    int numObjects = 0;
+    /*! number of elements in each dimension (x first) */
+    std::vector<uint64_t> dims;
   };
 
 }

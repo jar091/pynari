@@ -36,10 +36,18 @@ Session.vim
 !*png/*.pdf
 *.png
 *.jpg
+# (pictures used in README.md)
+!/samples/sample0[1-7].jpg
+!/samples/sample03-magnetic.jpg
 .vs/
 __pycache__
 /bunny_cloud.vdb
+/samples/interactive/DamagedHelmet.glb
 /Class 3 malocclusion
-
 !doc/windows/images/*.png
 !doc/windows/tools/build_pynari.ps1
+wheelhouse
+# (build* above is meant for build dirs, not for these build scripts)
+!docker/wheels/build-*.sh
+!scripts/build-*.ps1
+!scripts/build-*.sh

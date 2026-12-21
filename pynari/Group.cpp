@@ -20,9 +20,8 @@
 #include "pynari/Volume.h"
 
 namespace pynari {
-  
-  Group::Group(Device::SP device,
-               const py::list &list)
+
+  Group::Group(Device::SP device, const py::list &list)
     : Object(device)
   {
     handle = anari::newObject<anari::Group>(device->handle);
@@ -30,22 +29,31 @@ namespace pynari {
     std::vector<anari::Object> volumes;
     for (auto item : list) {
       Object::SP object = item.cast<Object::SP>();
-      assert(object);
-      
-      Surface::SP surface = item.cast<Surface::SP>();
-      if (surface) { surfaces.push_back(surface->handle); continue; }
-      
-      Volume::SP volume = item.cast<Volume::SP>();
-      if (volume) { volumes.push_back(volume->handle); continue; }
+      if (!object)
+        throw std::runtime_error("#pynari: newGroup() list contains None");
+
+      if (auto surface = std::dynamic_pointer_cast<Surface>(object)) {
+        surfaces.push_back(surface->handle);
+        continue;
+      }
+      if (auto volume = std::dynamic_pointer_cast<Volume>(object)) {
+        volumes.push_back(volume->handle);
+        continue;
+      }
+      throw std::runtime_error("#pynari: newGroup() can only take surfaces "
+                               "and volumes, but got a " +
+                               object->toString() +
+                               "; set other parameters (eg, 'light') "
+                               "via setParameterArray1D() instead");
     }
 
     if (!surfaces.empty())
       anari::setParameterArray1D(device->handle, handle, "surface",
-                                 surfaces.data(),surfaces.size());
+                                 surfaces.data(), surfaces.size());
     if (!volumes.empty())
       anari::setParameterArray1D(device->handle, handle, "volume",
-                                 volumes.data(),volumes.size());
-    anari::commitParameters(device->handle,handle);
+                                 volumes.data(), volumes.size());
+    anari::commitParameters(device->handle, handle);
   }
 
   Group::~Group()
@@ -60,6 +68,5 @@ namespace pynari {
       // this should always be called in the specific object's constructor, not here.
       fallbackDestructAndWarn(toString());
   }
-  
-}
 
+}

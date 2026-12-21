@@ -15,8 +15,8 @@
 # ======================================================================== #
 
 set(PYNARI_VERSION_MAJOR 1)
-set(PYNARI_VERSION_MINOR 4)
-set(PYNARI_VERSION_PATCH 2)
+set(PYNARI_VERSION_MINOR 6)
+set(PYNARI_VERSION_PATCH 0)
 
 cmake_minimum_required(VERSION 3.28)
 
@@ -35,6 +35,8 @@ if (CMAKE_BUILD_TYPE)
     "MinSizeRel" "RelWithDebInfo")
 endif()
 
+# (the pynari-vulkan wheels turn this off, so that they don't depend on
+# whether the build machine happens to have CUDA installed)
 option(PYNARI_ENABLE_CUDA "Use CUDA if found (has_cuda_capable_gpu(), readGPU())" ON)
 set(PYNARI_HAVE_CUDA OFF)
 include(CheckLanguage)
@@ -52,7 +54,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
-find_package(anari 0.15.0 COMPONENTS code_gen)
+find_package(anari 0.17.0 COMPONENTS code_gen)
 
 option(PYNARI_USE_INSTALLED_PYBIND "Use Installed pybind11 instead of building it" OFF)
 if (PYNARI_USE_INSTALLED_PYBIND)
@@ -65,4 +67,80 @@ if (NOT (TARGET stb_image))
   add_subdirectory(external/stb_image  EXCLUDE_FROM_ALL)
 endif()
 
+# ------------------------------------------------------------------
+# optionally embed barney: statically link barney's ANARI device into
+# the pynari module, and use it for newDevice('default') whenever no
+# ANARI_LIBRARY is set - so a wheel built this way renders without
+# needing any separately installed (or dynamically loaded) device.
+# ------------------------------------------------------------------
+option(PYNARI_EMBED_BARNEY
+  "statically link barney's ANARI device into pynari, and use it as 'default' device"
+  OFF)
+if (APPLE)
+  # requires barney-metal
+  set(PYNARI_EMBED_BARNEY_BACKENDS_DEFAULT "metal;cpu")
+else()
+  set(PYNARI_EMBED_BARNEY_BACKENDS_DEFAULT "optix;cpu")
+endif()
+set(PYNARI_EMBED_BARNEY_BACKENDS "${PYNARI_EMBED_BARNEY_BACKENDS_DEFAULT}" CACHE STRING
+  "barney backends to embed, in the order in which they get tried at runtime ('vulkan' requires barney-vkn, 'metal' requires barney-metal)")
+set(PYNARI_BARNEY_SOURCE_DIR "" CACHE PATH
+  "barney (or barney-vkn, or barney-metal) source tree; with PYNARI_EMBED_BARNEY, barney gets built from this as part of pynari")
+if (PYNARI_EMBED_BARNEY)
+  if (NOT PYNARI_BARNEY_SOURCE_DIR)
+    message(FATAL_ERROR "PYNARI_EMBED_BARNEY requires PYNARI_BARNEY_SOURCE_DIR "
+      "(the barney source tree to build barney from)")
+  endif()
+  foreach (backend cpu cuda optix hip hiprt vulkan metal)
+    string(TOUPPER ${backend} BACKEND)
+    if (${backend} IN_LIST PYNARI_EMBED_BARNEY_BACKENDS)
+      set(BARNEY_BACKEND_${BACKEND} ON CACHE BOOL "" FORCE)
+    else()
+      set(BARNEY_BACKEND_${BACKEND} OFF CACHE BOOL "" FORCE)
+    endif()
+  endforeach()
+  # barney's own embree build is SSE4.2-only; for the embedded cpu
+  # backend also build embree's AVX2 kernels. embree selects the best
+  # ISA at runtime, so SSE4.2 remains the baseline requirement. AVX has
+  # to be enabled along with AVX2: embree compiles some code shared by
+  # all 8-wide ISAs only as part of its AVX build, and fails to link
+  # without it. (FORCE, so this also applies to build dirs configured
+  # before.)
+  option(PYNARI_EMBREE_AVX2
+    "build embree's AVX2 kernels for the embedded barney cpu backend" ON)
+  if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(EMBREE_ISA_AVX  ${PYNARI_EMBREE_AVX2} CACHE BOOL "" FORCE)
+    set(EMBREE_ISA_AVX2 ${PYNARI_EMBREE_AVX2} CACHE BOOL "" FORCE)
+  endif()
+  # none of this uses C++20 modules, but newer cmakes would still scan all
+  # of barney-vkn's sources for them, which also does not work with ccache
+  set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+  # EXCLUDE_FROM_ALL: only build the parts of barney pynari links to
+  add_subdirectory(${PYNARI_BARNEY_SOURCE_DIR} embedded_barney EXCLUDE_FROM_ALL)
+endif()
+
 add_subdirectory(pynari)
+
+# ------------------------------------------------------------------
+# code formatting (see .clang-format):
+#   'format'       - reformats all pynari sources in place
+#   'format-check' - fails if any source is not properly formatted
+# ------------------------------------------------------------------
+find_program(CLANG_FORMAT_EXECUTABLE NAMES clang-format)
+if (CLANG_FORMAT_EXECUTABLE)
+  file(GLOB PYNARI_FORMAT_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/pynari/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/pynari/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/pynari/*.cu
+    )
+  add_custom_target(format
+    COMMAND ${CLANG_FORMAT_EXECUTABLE} -i ${PYNARI_FORMAT_SOURCES}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    COMMENT "formatting pynari sources with clang-format"
+    VERBATIM)
+  add_custom_target(format-check
+    COMMAND ${CLANG_FORMAT_EXECUTABLE} --dry-run --Werror ${PYNARI_FORMAT_SOURCES}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    COMMENT "checking formatting of pynari sources"
+    VERBATIM)
+endif()

@@ -1,100 +1,37 @@
-from .pynari import newDevice
-
-from .pynari import has_cuda_capable_gpu
-from .pynari import error_count
-from .pynari import take_errors
-from .pynari import raise_on_error
-from .pynari import set_raise_on_error
-from .pynari import exit_on_fatal_error
-from .pynari import set_exit_on_fatal_error
-from .pynari import set_message_queue
-from .pynari import take_messages
-from .pynari import hasLibrary
-from .pynari import getDeviceSubtypes
-from .pynari import getDeviceExtensions
-
-from .pynari import DATA_TYPE
-from .pynari import STRING
-from .pynari import BOOL
-from .pynari import OBJECT
-from .pynari import SURFACE
-from .pynari import GEOMETRY
-from .pynari import MATERIAL
-from .pynari import LIGHT
-from .pynari import RENDERER
-from .pynari import SPATIAL_FIELD
-from .pynari import CAMERA
-from .pynari import WORLD
-from .pynari import VOLUME
-from .pynari import SAMPLER
-from .pynari import GROUP
-from .pynari import INSTANCE
+# gets installed as pynari/__init__.py for pip packages (see
+# CMakeLists.txt); re-exports everything the native module provides
+# (functions as well as all the anari type and wait-mask constants)
 
 
-from .pynari import ARRAY
-from .pynari import ARRAY1D
-from .pynari import ARRAY2D
-from .pynari import ARRAY3D
+def _check_packages():
+    """'pynari' and 'pynari-vulkan' both install into this same directory,
+    so warn if both of them are installed (pip itself doesn't)"""
+    import warnings
+    from importlib import metadata
 
-from .pynari import UINT8
-from .pynari import UINT8_VEC2
-from .pynari import UINT8_VEC3
-from .pynari import UINT8_VEC4
-
-from .pynari import FLOAT32_BOX1
-from .pynari import FLOAT32_BOX2
-from .pynari import FLOAT32_BOX3
-from .pynari import FLOAT32_BOX4
-from .pynari import FLOAT32_RANGE1
-from .pynari import FLOAT32_RANGE2
-from .pynari import FLOAT32_RANGE3
-from .pynari import FLOAT32_RANGE4
-
-from .pynari import FLOAT32
-from .pynari import FLOAT32_VEC2
-from .pynari import FLOAT32_VEC3
-from .pynari import FLOAT32_VEC4
-
-from .pynari import UINT32
-from .pynari import UINT32_VEC2
-from .pynari import UINT32_VEC3
-from .pynari import UINT32_VEC4
-
-from .pynari import INT32
-from .pynari import INT32_VEC2
-from .pynari import INT32_VEC3
-from .pynari import INT32_VEC4
-
-from .pynari import UINT64
-from .pynari import INT64
-
-from .pynari import FLOAT32_MAT3x4
-from .pynari import FLOAT32_MAT4X4
-from .pynari import FLOAT32_MAT4
-
-from .pynari import UFIXED8_VEC4
-from .pynari import UFIXED8_RGBA_SRGB
-from .pynari import UFIXED8
-from .pynari import UFIXED8_VEC2
-from .pynari import UFIXED8_VEC3
-from .pynari import UFIXED8_RGB_SRGB
-from .pynari import FIXED16_VEC2
-from .pynari import FIXED16_VEC3
-from .pynari import FLOAT32_MAT3
-from .pynari import FRAME
-
-from .pynari import FLOAT
-from .pynari import float
-from .pynari import float2
-from .pynari import float3
-from .pynari import float4
-
-from .pynari import UINT
-from .pynari import uint
-from .pynari import uint2
-from .pynari import uint3
-from .pynari import uint4
+    for name in ("pynari", "pynari-vulkan"):
+        try:
+            metadata.version(name)
+        except metadata.PackageNotFoundError:
+            return
+    warnings.warn(
+        "both 'pynari' and 'pynari-vulkan' are installed, but they overwrite "
+        "each other's files. Please uninstall both, then install only the one "
+        "you want: 'pip uninstall pynari pynari-vulkan'",
+        stacklevel=3,
+    )
 
 
+_check_packages()
+del _check_packages
 
-
+try:
+    from .pynari import *
+except ImportError as e:
+    # 'pynari-vulkan' needs the vulkan loader, which can't be part of a wheel
+    if "libvulkan" in str(e):
+        raise ImportError(
+            f"{e}\npynari-vulkan requires the vulkan loader; please install it "
+            "(eg, 'apt install libvulkan1' or 'dnf install vulkan-loader')"
+        ) from e
+    raise

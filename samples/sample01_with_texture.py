@@ -9,7 +9,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import sys, getopt
-import PIL
+import PIL.Image
 
 #from pynari import *
 import pynari as anari
@@ -145,7 +145,7 @@ bg_gradient = device.newArray2D(anari.float4, bg_values)
 
 
 renderer = device.newRenderer('default')
-if anari.has_cuda_capable_gpu():
+if anari.has_gpu():
     renderer.setParameter('pixelSamples', anari.INT32, 128)
 else:
     renderer.setParameter('pixelSamples', anari.INT32, 8)
@@ -173,10 +173,10 @@ out_file_name = ''
 args = sys.argv[1:]
 opts, args = getopt.getopt(args,"ho:",["help","output="])
 for opt,arg in opts:
-    if opt == '-h':
-        printf('sample01.py [-o outfile.jpg]')
+    if opt in ('-h','--help'):
+        print('sample01_with_texture.py [-o outfile.jpg]')
         sys.exit(0)
-    elif opt == '-o':
+    elif opt in ('-o','--output'):
         out_file_name = arg
 
 if out_file_name == '':
