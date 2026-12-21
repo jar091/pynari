@@ -484,9 +484,12 @@ namespace pynari {
     if (list.empty())
       return isObjectType(type);
     size_t numObjects = 0;
-    for (auto item : list)
+    for (auto item : list) {
+      if (item.is_none())
+        throw std::runtime_error("#pynari: None in a list of objects");
       if (py::isinstance<Object>(item))
         ++numObjects;
+    }
     if (numObjects != 0 && numObjects != list.size())
       throw std::runtime_error("#pynari: list mixes pynari objects and "
                                "non-objects; arrays have to contain either "
